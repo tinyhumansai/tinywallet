@@ -1,5 +1,7 @@
 //! Shared, transport-only vocabulary for the native wallet engine.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -127,7 +129,7 @@ impl WalletChain {
 }
 
 /// An EVM network identifier.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum EvmNetwork {
     /// Ethereum mainnet.
@@ -302,6 +304,12 @@ pub struct NativeWalletExecuteRequest {
     pub confirmed: bool,
     /// Key material delivered only to an attested module through a confidential call.
     pub secret: SecretMaterial,
+    /// Host policy: the most an EVM transaction may spend on gas (gas limit
+    /// times gas price), in decimal wei, per network. A transaction on a
+    /// network without an entry, or above its entry, is refused before it is
+    /// signed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub evm_max_fee_wei: BTreeMap<EvmNetwork, String>,
 }
 
 /// Query status, receipt, or raw transaction by chain and hash.

@@ -167,8 +167,14 @@ async fn task_scopes_bind_quote_owner_and_consume_secret_once() {
         chain: tinywallet_bus::Chain::Evm,
     };
     assert!(take_secret().is_err());
-    let (first, second) =
-        with_execution_context(None, secret, None, async { (take_secret(), take_secret()) }).await;
+    let (first, second) = with_execution_context(
+        None,
+        secret,
+        std::collections::BTreeMap::new(),
+        None,
+        async { (take_secret(), take_secret()) },
+    )
+    .await;
     assert_eq!(first.unwrap().mnemonic, "temporary phrase");
     assert!(second.is_err());
 }
@@ -646,6 +652,7 @@ async fn wallet_web3_handlers_cover_configured_quote_and_close_lifecycle() {
             service: handle.clone(),
             owner: Some(owner),
             quote_id: swap.quote_id.clone(),
+            evm_max_fee_wei: mainnet_fee_maximum(),
             confirmed: true,
             secret: SecretMaterial {
                 mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about".to_string(),
@@ -732,6 +739,7 @@ async fn wallet_web3_handlers_cover_configured_quote_and_close_lifecycle() {
             service: handle.clone(),
             owner: None,
             quote_id: swap.quote_id.clone(),
+            evm_max_fee_wei: std::collections::BTreeMap::new(),
             confirmed: false,
             secret: SecretMaterial {
                 mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about".to_string(),
@@ -748,6 +756,7 @@ async fn wallet_web3_handlers_cover_configured_quote_and_close_lifecycle() {
             service: handle.clone(),
             owner: None,
             quote_id: "missing-quote".to_string(),
+            evm_max_fee_wei: std::collections::BTreeMap::new(),
             confirmed: true,
             secret: SecretMaterial {
                 mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about".to_string(),
@@ -772,6 +781,71 @@ async fn wallet_web3_handlers_cover_configured_quote_and_close_lifecycle() {
             .await
             .is_err()
     );
+    broker_task.abort();
+}
+
+fn mainnet_fee_maximum() -> std::collections::BTreeMap<EvmNetwork, String> {
+    [(EvmNetwork::EthereumMainnet, "21000".to_string())].into()
+}
+
+#[tokio::test]
+async fn module_signer_refuses_an_evm_fee_outside_the_host_maximum() {
+    use tinywallet_bus::wire::{SecretMaterial, TransactionSpec};
+    use tinywallet_web3::crypto::seams::WalletSigner;
+    use tinywallet_web3::crypto::wallet::WalletChain;
+
+    let (callbacks, authorize, _, _, _host, broker_task) = callbacks().await;
+    authorize.store(false, std::sync::atomic::Ordering::SeqCst);
+    let signer = ModuleSigner(callbacks);
+    let secret = SecretMaterial {
+        mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about".to_string(),
+        derivation_path: "m/44'/60'/0'/0/0".to_string(),
+        chain: tinywallet_bus::Chain::Evm,
+    };
+    let approval = Web3ApprovalContext {
+        quote_id: "quote".to_string(),
+        operation: "swap".to_string(),
+        solana_intent: None,
+    };
+    let transaction = TransactionSpec::Evm {
+        to: "0x3535353535353535353535353535353535353535".to_string(),
+        value_wei: "1".to_string(),
+        data_hex: "0x".to_string(),
+        nonce: 0,
+        gas_limit: 21_000,
+        gas_price_wei: "2".to_string(),
+        chain_id: 1,
+    };
+    for (maximums, expected) in [
+        (mainnet_fee_maximum(), "above the 21000 wei maximum"),
+        (
+            std::collections::BTreeMap::new(),
+            "no EVM fee maximum for ethereum_mainnet",
+        ),
+        (
+            [(EvmNetwork::BaseMainnet, "1000000".to_string())].into(),
+            "no EVM fee maximum for ethereum_mainnet",
+        ),
+        (
+            [(EvmNetwork::EthereumMainnet, "lots".to_string())].into(),
+            "is not a decimal wei amount",
+        ),
+    ] {
+        let error = with_execution_context(
+            None,
+            secret.clone(),
+            maximums,
+            Some(approval.clone()),
+            async {
+                signer
+                    .sign_transaction(WalletChain::Evm, &transaction)
+                    .await
+                    .unwrap_err()
+            },
+        )
+        .await;
+        assert!(error.contains(expected), "{error}");
+    }
     broker_task.abort();
 }
 
@@ -802,8 +876,12 @@ async fn module_signer_checks_approval_and_secret_chain_before_signing() {
         gas_price_wei: "1".to_string(),
         chain_id: 1,
     };
-    let (signed_tx, denied) =
-        with_execution_context(None, secret.clone(), Some(approval.clone()), async {
+    let (signed_tx, denied) = with_execution_context(
+        None,
+        secret.clone(),
+        mainnet_fee_maximum(),
+        Some(approval.clone()),
+        async {
             let message_signature = signer
                 .sign_transaction(WalletChain::Evm, &transaction)
                 .await
@@ -814,38 +892,48 @@ async fn module_signer_checks_approval_and_secret_chain_before_signing() {
                 .await
                 .unwrap_err();
             (message_signature, denied)
-        })
-        .await;
+        },
+    )
+    .await;
     assert!(signed_tx.raw.starts_with("0x"));
     assert!(denied.contains("fixture decision"));
-    let missing_approval = with_execution_context(None, secret.clone(), None, async {
-        signer
-            .sign_transaction(WalletChain::Evm, &transaction)
-            .await
-            .unwrap_err()
-    })
-    .await;
+    let missing_approval =
+        with_execution_context(None, secret.clone(), mainnet_fee_maximum(), None, async {
+            signer
+                .sign_transaction(WalletChain::Evm, &transaction)
+                .await
+                .unwrap_err()
+        })
+        .await;
     assert!(missing_approval.contains("approval context is unavailable"));
-    let mismatch = with_execution_context(None, secret.clone(), None, async {
-        signer
-            .sign_transaction(WalletChain::Solana, &transaction)
-            .await
-            .unwrap_err()
-    })
-    .await;
+    let mismatch =
+        with_execution_context(None, secret.clone(), mainnet_fee_maximum(), None, async {
+            signer
+                .sign_transaction(WalletChain::Solana, &transaction)
+                .await
+                .unwrap_err()
+        })
+        .await;
     assert!(mismatch.contains("does not match"));
 
-    let account = with_execution_context(None, secret.clone(), None, async {
-        signer.derive_account(WalletChain::Evm).await.unwrap()
-    })
-    .await;
+    let account =
+        with_execution_context(None, secret.clone(), mainnet_fee_maximum(), None, async {
+            signer.derive_account(WalletChain::Evm).await.unwrap()
+        })
+        .await;
     assert!(account.address.starts_with("0x"));
-    let message = with_execution_context(None, secret, None, async {
-        signer
-            .sign_message(WalletChain::Evm, &[0x42; 32], Scheme::Secp256k1Prehash)
-            .await
-            .unwrap()
-    })
+    let message = with_execution_context(
+        None,
+        secret,
+        std::collections::BTreeMap::new(),
+        None,
+        async {
+            signer
+                .sign_message(WalletChain::Evm, &[0x42; 32], Scheme::Secp256k1Prehash)
+                .await
+                .unwrap()
+        },
+    )
     .await;
     assert!(matches!(
         message,

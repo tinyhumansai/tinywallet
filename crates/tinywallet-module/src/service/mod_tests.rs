@@ -1597,6 +1597,7 @@ async fn user_scoped_operations_fail_closed_before_configuration() {
                 service: web3_handle.clone(),
                 owner: None,
                 quote_id: "missing".to_string(),
+                evm_max_fee_wei: std::collections::BTreeMap::new(),
                 confirmed: true,
                 secret: secret(Chain::Evm, "m/44'/60'/0'/0/0"),
             })
