@@ -66,17 +66,17 @@ pub fn settles(receipt: &SettlementResponse, network: &str, amount_atomic: u64) 
     settled_amount(receipt, network, None, amount_atomic).is_some()
 }
 
-/// The atomic amount `receipt` says was charged for a payment signed for
-/// `signed_atomic` under `scheme`, or `None` when it does not settle it.
+/// The atomic amount a payment signed for `signed_atomic` under `scheme` is
+/// counted at once `receipt` settles it, or `None` when it does not.
 ///
-/// A receipt settles only when it succeeded on the payment's network. Then:
+/// A receipt settles only when it succeeded on the payment's network. The
+/// payment is then counted at `signed_atomic`, the amount the wallet
+/// authorised, whatever the payee reports:
 ///
-/// - `upto`: the reported `amount`, which may be anything from zero to the
-///   signed ceiling. A larger or unreadable amount settles nothing. A receipt
-///   without one (the field is required for `upto`) counts the whole ceiling.
-/// - `exact`, or no scheme recorded: the signed amount, and only if the
-///   receipt names no amount or exactly that one, so a receipt cannot make an
-///   exact payment look cheaper than what was signed.
+/// - `upto`: the receipt may name no amount or any amount up to the signed
+///   ceiling. A larger or unreadable amount settles nothing.
+/// - `exact`, or no scheme recorded: the receipt may name no amount or
+///   exactly the signed one.
 #[must_use]
 pub fn settled_amount(
     receipt: &SettlementResponse,
@@ -90,7 +90,7 @@ pub fn settled_amount(
     let reported = receipt.amount.as_deref().map(str::parse::<u64>);
     match (scheme, reported) {
         (_, None) => Some(signed_atomic),
-        (Some("upto"), Some(Ok(actual))) => (actual <= signed_atomic).then_some(actual),
+        (Some("upto"), Some(Ok(actual))) => (actual <= signed_atomic).then_some(signed_atomic),
         (Some("upto"), Some(Err(_))) => None,
         (_, Some(reported)) => (reported == Ok(signed_atomic)).then_some(signed_atomic),
     }

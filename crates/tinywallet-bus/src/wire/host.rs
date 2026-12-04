@@ -4,12 +4,14 @@
 //! host supplies custody, explicit authorization, endpoint policy, and the
 //! authenticated transports those algorithms use.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::Chain;
 
-use super::{HostEndpointReference, RpcEndpointKey, SecretMaterial, SolanaCluster};
+use super::{EvmNetwork, HostEndpointReference, RpcEndpointKey, SecretMaterial, SolanaCluster};
 
 /// Host approval result for the exact transaction facts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,6 +292,12 @@ pub struct Web3ExecuteRequest {
     pub confirmed: bool,
     /// Key material held by the host and released only to an attested module.
     pub secret: SecretMaterial,
+    /// Host policy: the most an EVM transaction may spend on gas (gas limit
+    /// times gas price), in decimal wei, per network. A transaction on a
+    /// network without an entry, or above its entry, is refused before it is
+    /// signed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub evm_max_fee_wei: BTreeMap<EvmNetwork, String>,
 }
 
 /// Exact transaction intent the module asks the host to approve before

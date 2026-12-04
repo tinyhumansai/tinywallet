@@ -258,6 +258,11 @@ async fn the_built_module_signs_every_chain_over_a_real_broker() {
                     client_id: "native-artifact-client".to_string(),
                 }),
                 quote_id: native_quote.quote_id.clone(),
+                evm_max_fee_wei: [(
+                    tinywallet_bus::wire::EvmNetwork::EthereumMainnet,
+                    "21000".to_string(),
+                )]
+                .into(),
                 confirmed: true,
                 secret: SecretMaterial {
                     mnemonic: VECTOR.to_string(),
@@ -359,6 +364,7 @@ async fn the_built_module_signs_every_chain_over_a_real_broker() {
                 service: web3_service.clone(),
                 owner: None,
                 quote_id: dapp_quote["quoteId"].as_str().unwrap().to_string(),
+                evm_max_fee_wei: std::collections::BTreeMap::new(),
                 confirmed: false,
                 secret: SecretMaterial {
                     mnemonic: VECTOR.to_string(),
@@ -399,6 +405,7 @@ async fn the_built_module_signs_every_chain_over_a_real_broker() {
                     client_id: "client-1".to_string(),
                 }),
                 quote_id: solana_quote["quoteId"].as_str().unwrap().to_string(),
+                evm_max_fee_wei: std::collections::BTreeMap::new(),
                 confirmed: true,
                 secret: SecretMaterial {
                     mnemonic: VECTOR.to_string(),
@@ -428,6 +435,7 @@ async fn the_built_module_signs_every_chain_over_a_real_broker() {
                     client_id: "client-1".to_string(),
                 }),
                 quote_id: quote["quoteId"].as_str().unwrap().to_string(),
+                evm_max_fee_wei: std::collections::BTreeMap::new(),
                 confirmed: true,
                 secret: SecretMaterial {
                     mnemonic: VECTOR.to_string(),
@@ -454,6 +462,11 @@ async fn the_built_module_signs_every_chain_over_a_real_broker() {
                     client_id: "client-1".to_string(),
                 }),
                 quote_id: quote["quoteId"].as_str().unwrap().to_string(),
+                evm_max_fee_wei: [(
+                    tinywallet_bus::wire::EvmNetwork::EthereumMainnet,
+                    "21000".to_string(),
+                )]
+                .into(),
                 confirmed: true,
                 secret: SecretMaterial {
                     mnemonic: VECTOR.to_string(),
@@ -531,6 +544,7 @@ async fn the_built_module_signs_every_chain_over_a_real_broker() {
                     client_id: "client-1".to_string(),
                 }),
                 quote_id: quote_to_invalidate["quoteId"].as_str().unwrap().to_string(),
+                evm_max_fee_wei: std::collections::BTreeMap::new(),
                 confirmed: true,
                 secret: SecretMaterial {
                     mnemonic: VECTOR.to_string(),

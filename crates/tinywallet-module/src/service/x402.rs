@@ -414,20 +414,15 @@ fn settle(
     if pending.status != PaymentStatus::Pending && !legacy_expired {
         return Err("x402 payment handle was missing or expired".to_string());
     }
-    // An `upto` payment is pending at its signed ceiling; its receipt
-    // reports what was charged, which is what the ledger keeps.
-    let receipt = receipt.and_then(|receipt| {
+    let receipt = receipt.filter(|receipt| {
         settled_amount(
-            &receipt,
+            receipt,
             &pending.network,
             pending.scheme.as_deref(),
             pending.amount_atomic,
         )
-        .map(|charged| (receipt, charged))
+        .is_some()
     });
-    let amount_atomic = receipt
-        .as_ref()
-        .map_or(pending.amount_atomic, |(_, charged)| *charged);
     let status = if receipt.is_some() {
         PaymentStatus::Settled
     } else {
@@ -436,8 +431,8 @@ fn settle(
         PaymentStatus::Pending
     };
     let tx_signature = receipt
-        .filter(|(receipt, _)| !receipt.transaction.is_empty())
-        .map(|(receipt, _)| receipt.transaction);
+        .map(|receipt| receipt.transaction)
+        .filter(|transaction| !transaction.is_empty());
     if status == pending.status {
         return Ok(());
     }
@@ -445,12 +440,8 @@ fn settle(
         id: payment_id.to_string(),
         url: pending.url,
         asset: pending.asset,
-        amount_display: if amount_atomic == pending.amount_atomic {
-            pending.amount_display
-        } else {
-            tinywallet_x402::ledger::format_usdc(amount_atomic)
-        },
-        amount_atomic,
+        amount_display: pending.amount_display,
+        amount_atomic: pending.amount_atomic,
         recipient: pending.recipient,
         network: pending.network,
         tx_signature,
@@ -467,27 +458,37 @@ fn settle(
     ledger.try_record_payment(record)
 }
 
-/// A reply may be lost after a payment settled, so the same receipt can come
-/// back: that is acknowledged. A receipt that settles it for another amount
-/// is refused, and the ledger keeps the first.
+/// A reply may be lost after a payment settled, so a receipt can come back:
+/// one that would have settled it as recorded is acknowledged. A receipt that
+/// could not have settled it is refused, and the ledger keeps the first.
 fn same_charge(
     settled: &PaymentRecord,
     receipt: Option<&SettlementResponse>,
 ) -> Result<(), String> {
-    let reported = receipt
-        .filter(|receipt| receipt.success && receipt.network == settled.network)
-        .and_then(|receipt| receipt.amount.as_deref());
-    match reported {
-        Some(amount) if amount.parse::<u64>().ok() != Some(settled.amount_atomic) => Err(format!(
-            "x402 payment was already settled for {} atomic units; a receipt for {amount} was refused",
-            settled.amount_atomic
-        )),
-        _ => Ok(()),
+    let Some(receipt) =
+        receipt.filter(|receipt| receipt.success && receipt.network == settled.network)
+    else {
+        return Ok(());
+    };
+    if settled_amount(
+        receipt,
+        &settled.network,
+        settled.scheme.as_deref(),
+        settled.amount_atomic,
+    )
+    .is_some()
+    {
+        return Ok(());
     }
+    Err(format!(
+        "x402 payment was already settled for {} atomic units; a receipt for {} was refused",
+        settled.amount_atomic,
+        receipt.amount.as_deref().unwrap_or_default()
+    ))
 }
 
 /// The ledger's pending record for a just-built payment: the amount signed
-/// for (an `upto` ceiling until its receipt says otherwise) and the scheme.
+/// for (the ceiling of an `upto` payment) and the scheme.
 fn pending_payment_record(
     proof: &tinywallet_x402::protocol::X402PaymentResult,
     payment_id: String,

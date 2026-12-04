@@ -77,7 +77,7 @@ async fn record_settles_only_on_a_receipt_for_the_payments_network_and_amount() 
 }
 
 #[tokio::test]
-async fn record_settles_an_upto_payment_at_the_amount_charged() {
+async fn record_settles_an_upto_payment_at_its_signed_ceiling() {
     let _ledger_guard = LEDGER_TEST_LOCK.lock().await;
     let bus = tinybus::transport::memory::MemoryBus::new();
     let broker_task = tinybus::broker::Broker::new().spawn(bus.clone());
@@ -101,6 +101,7 @@ async fn record_settles_an_upto_payment_at_the_amount_charged() {
     for (id, charged) in [("upto-a", 1200_u64), ("upto-b", 0)] {
         let mut pending = pending_record(id, None);
         pending.amount_atomic = 3600;
+        pending.amount_display = tinywallet_x402::ledger::format_usdc(3600);
         pending.network = "eip155:8453".to_string();
         pending.scheme = Some("upto".to_string());
         ledger::with_ledger_mut(|ledger| ledger.try_record_payment(pending))
@@ -129,16 +130,16 @@ async fn record_settles_an_upto_payment_at_the_amount_charged() {
             .unwrap();
         let latest = ledger::with_ledger(|ledger| ledger.payment(id).cloned().unwrap()).unwrap();
         assert_eq!(latest.status, PaymentStatus::Settled);
-        assert_eq!(latest.amount_atomic, charged);
+        assert_eq!(latest.amount_atomic, 3600, "reported {charged}");
         assert_eq!(
             latest.amount_display,
-            tinywallet_x402::ledger::format_usdc(charged)
+            tinywallet_x402::ledger::format_usdc(3600)
         );
         assert_eq!(latest.scheme.as_deref(), Some("upto"));
     }
     let summary = runtime.summary(&handle).unwrap();
-    assert_eq!(summary.reserved_atomic, 0, "the unused ceiling is released");
-    assert_eq!(summary.daily_total_atomic, 1200);
+    assert_eq!(summary.reserved_atomic, 0);
+    assert_eq!(summary.daily_total_atomic, 7200);
     runtime.close(&handle).unwrap();
     broker_task.abort();
 }
@@ -198,18 +199,19 @@ fn charged(id: &str) -> (PaymentStatus, u64) {
 }
 
 #[tokio::test]
-async fn a_settled_payment_accepts_only_a_replay_of_the_same_charge() {
+async fn a_settled_payment_accepts_only_a_receipt_that_settles_it() {
     let _ledger_guard = LEDGER_TEST_LOCK.lock().await;
     let (mut runtime, broker_task, _connection, _workspace) = upto_runtime("once").await;
 
     record_charge(&runtime, "once", Some("1200")).unwrap();
-    assert_eq!(charged("once"), (PaymentStatus::Settled, 1200));
+    assert_eq!(charged("once"), (PaymentStatus::Settled, 3600));
 
-    let error = record_charge(&runtime, "once", Some("1000")).unwrap_err();
+    let error = record_charge(&runtime, "once", Some("3601")).unwrap_err();
     assert!(error.contains("already settled"), "{error}");
-    assert_eq!(charged("once"), (PaymentStatus::Settled, 1200));
+    assert_eq!(charged("once"), (PaymentStatus::Settled, 3600));
 
     record_charge(&runtime, "once", Some("1200")).unwrap();
+    record_charge(&runtime, "once", Some("0")).unwrap();
     record_charge(&runtime, "once", None).unwrap();
     let rows = ledger::with_ledger(|ledger| {
         ledger
@@ -237,11 +239,17 @@ async fn concurrent_receipts_settle_a_payment_once() {
         [first.join().unwrap(), second.join().unwrap()]
     });
 
-    assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
-    let (status, amount) = charged("raced");
-    assert_eq!(status, PaymentStatus::Settled);
-    let winner = if outcomes[0].is_ok() { 1200 } else { 900 };
-    assert_eq!(amount, winner, "the ledger keeps the receipt that won");
+    assert!(outcomes.iter().all(Result::is_ok), "{outcomes:?}");
+    assert_eq!(charged("raced"), (PaymentStatus::Settled, 3600));
+    let rows = ledger::with_ledger(|ledger| {
+        ledger
+            .recent_payments(50)
+            .into_iter()
+            .filter(|row| row.id == "raced")
+            .count()
+    })
+    .unwrap();
+    assert_eq!(rows, 2, "one pending row and one settled row, no more");
 
     let handle = runtime.handle();
     runtime.close(&handle).unwrap();

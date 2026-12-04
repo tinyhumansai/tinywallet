@@ -47,6 +47,13 @@ argument schemas for all six wallet, seven Web3 and one x402 tools. The
 implementation crates keep their `tinytools::Tool` adapters and delegate those
 declarations here. A pre-move fixture pins the established tool JSON.
 
+Contract 1.17 adds `evm_max_fee_wei` to confidential `Web3Execute` and
+`NativeWalletExecutePrepared`: the host's maximum total EVM fee (gas limit
+times gas price, decimal wei) per `EvmNetwork`. The module refuses an EVM
+transaction above its network's maximum, or on a network without one, before
+host approval and signing. The field is omitted when empty, so a request for a
+Solana, Bitcoin or Tron transaction keeps its prior shape.
+
 Contract 1.15 adds `NativeWalletTokenBalances`: catalogued token balances
 (today the cluster's USDC SPL mint on Solana, read with
 `getTokenAccountsByOwner` / `jsonParsed` and summed over the owner's token

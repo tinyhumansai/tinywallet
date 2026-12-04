@@ -248,6 +248,7 @@ async fn native_wallet_checks_quote_owner_before_exact_signing_approval() {
             service: configured.service.clone(),
             owner: Some(wrong_owner),
             quote_id: quote.quote_id.clone(),
+            evm_max_fee_wei: std::collections::BTreeMap::new(),
             confirmed: true,
             secret: secret(),
         }),
@@ -257,11 +258,33 @@ async fn native_wallet_checks_quote_owner_before_exact_signing_approval() {
     assert!(error.to_string().contains("not found"));
     assert!(native_requests.lock().unwrap().is_empty());
 
+    let error = Box::pin(
+        wallet.native_wallet_execute_prepared(NativeWalletExecuteRequest {
+            service: configured.service.clone(),
+            owner: Some(owner.clone()),
+            quote_id: quote.quote_id.clone(),
+            evm_max_fee_wei: [(EvmNetwork::BaseMainnet, "20999".to_string())].into(),
+            confirmed: true,
+            secret: secret(),
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("above the 20999 wei maximum"),
+        "{error}"
+    );
+    assert!(
+        native_requests.lock().unwrap().is_empty(),
+        "a transaction above the maximum never reaches host approval"
+    );
+
     let execution = Box::pin(
         wallet.native_wallet_execute_prepared(NativeWalletExecuteRequest {
             service: configured.service.clone(),
             owner: Some(owner),
             quote_id: quote.quote_id.clone(),
+            evm_max_fee_wei: [(EvmNetwork::BaseMainnet, "21000".to_string())].into(),
             confirmed: true,
             secret: secret(),
         }),
@@ -273,7 +296,15 @@ async fn native_wallet_checks_quote_owner_before_exact_signing_approval() {
         let requests = native_requests.lock().unwrap();
         assert_eq!(requests.len(), 1);
         let approval = &requests[0];
-        assert_eq!(approval.quote, quote);
+        assert!(
+            approval.quote.expires_at_ms >= quote.expires_at_ms,
+            "the refused attempt restored the quote with a refreshed lifetime"
+        );
+        let restored = tinywallet_bus::wire::PreparedTransaction {
+            expires_at_ms: approval.quote.expires_at_ms,
+            ..quote.clone()
+        };
+        assert_eq!(approval.quote, restored);
         assert_eq!(approval.operation, "transfer");
         assert!(matches!(
             &approval.intent,
@@ -366,14 +397,18 @@ async fn native_wallet_signer_authorizes_exact_transaction_facts_for_all_chains(
         ),
     ];
     for (chain, transaction) in &transactions {
-        let result = with_native_approval(
-            NativeApprovalContext {
-                callbacks: signer.0.clone(),
-                quote: quote.clone(),
-            },
-            signer.sign_transaction(*chain, transaction),
-        )
-        .await;
+        let result = ACTIVE_EVM_MAX_FEE_WEI
+            .scope(
+                [(EvmNetwork::BaseMainnet, "63000".to_string())].into(),
+                with_native_approval(
+                    NativeApprovalContext {
+                        callbacks: signer.0.clone(),
+                        quote: quote.clone(),
+                    },
+                    signer.sign_transaction(*chain, transaction),
+                ),
+            )
+            .await;
         assert!(
             result.is_err(),
             "the fixture deliberately has no secret slot"
@@ -429,13 +464,19 @@ async fn native_signer_can_derive_and_then_sign_with_one_scoped_secret() {
         chain: tinywallet_bus::Chain::Solana,
     };
 
-    let (account, signature) = with_execution_context(None, secret, None, async {
-        let account = signer.derive_account(WalletChain::Solana).await?;
-        let signature = signer
-            .sign_message(WalletChain::Solana, b"native transfer", Scheme::Ed25519)
-            .await?;
-        Ok::<_, String>((account, signature))
-    })
+    let (account, signature) = with_execution_context(
+        None,
+        secret,
+        std::collections::BTreeMap::new(),
+        None,
+        async {
+            let account = signer.derive_account(WalletChain::Solana).await?;
+            let signature = signer
+                .sign_message(WalletChain::Solana, b"native transfer", Scheme::Ed25519)
+                .await?;
+            Ok::<_, String>((account, signature))
+        },
+    )
     .await
     .unwrap();
 
@@ -486,13 +527,19 @@ async fn native_signer_can_derive_and_then_sign_with_one_scoped_secret() {
             amount_sun: 1_000_000,
         },
     };
-    let signed_tx = with_execution_context(None, tron_secret, None, async {
-        let account = signer.derive_account(WalletChain::Tron).await?;
-        assert_eq!(account.address, derived.address());
-        signer
-            .sign_transaction(WalletChain::Tron, &transaction)
-            .await
-    })
+    let signed_tx = with_execution_context(
+        None,
+        tron_secret,
+        std::collections::BTreeMap::new(),
+        None,
+        async {
+            let account = signer.derive_account(WalletChain::Tron).await?;
+            assert_eq!(account.address, derived.address());
+            signer
+                .sign_transaction(WalletChain::Tron, &transaction)
+                .await
+        },
+    )
     .await
     .unwrap();
     assert_eq!(signed_tx.raw.len(), 130);
@@ -569,23 +616,27 @@ async fn missing_native_approval_callback_fails_closed_without_signer_fallback()
         expires_at_ms: u64::MAX,
         notes: Vec::new(),
     };
-    let result = with_native_approval(
-        NativeApprovalContext { callbacks, quote },
-        signer.sign_transaction(
-            WalletChain::Evm,
-            &TransactionSpec::Evm {
-                to: "0x3535353535353535353535353535353535353535".to_string(),
-                value_wei: "1".to_string(),
-                data_hex: "0x".to_string(),
-                nonce: 0,
-                gas_limit: 21_000,
-                gas_price_wei: "1".to_string(),
-                chain_id: 1,
-            },
-        ),
-    )
-    .await
-    .unwrap_err();
+    let result = ACTIVE_EVM_MAX_FEE_WEI
+        .scope(
+            [(EvmNetwork::EthereumMainnet, "21000".to_string())].into(),
+            with_native_approval(
+                NativeApprovalContext { callbacks, quote },
+                signer.sign_transaction(
+                    WalletChain::Evm,
+                    &TransactionSpec::Evm {
+                        to: "0x3535353535353535353535353535353535353535".to_string(),
+                        value_wei: "1".to_string(),
+                        data_hex: "0x".to_string(),
+                        nonce: 0,
+                        gas_limit: 21_000,
+                        gas_price_wei: "1".to_string(),
+                        chain_id: 1,
+                    },
+                ),
+            ),
+        )
+        .await
+        .unwrap_err();
     assert!(!result.contains("wallet secret is unavailable"));
     assert!(result.contains("AuthorizeNativeWalletExecution"));
     broker_task.abort();

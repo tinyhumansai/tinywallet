@@ -1,6 +1,6 @@
 //! Module-owned quote runtime over the host's typed network and account seams.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -26,6 +26,7 @@ use super::host::HostCallbacks;
 tokio::task_local! {
     static ACTIVE_QUOTE_OWNER: Option<LibraryQuoteOwner>;
     static ACTIVE_SECRET: Arc<SecretSlot>;
+    static ACTIVE_EVM_MAX_FEE_WEI: BTreeMap<EvmNetwork, String>;
     static ACTIVE_X402_SECRETS: Arc<X402SecretSlot>;
     static ACTIVE_WEB3_APPROVAL: Option<Web3ApprovalContext>;
     static ACTIVE_NATIVE_APPROVAL: Option<NativeApprovalContext>;
@@ -261,11 +262,12 @@ pub(crate) fn quote_response(
     }
 }
 
-/// Run an execution with one scoped secret; the slot wipes any unconsumed copy
-/// when the operation returns or fails.
+/// Run an execution with one scoped secret and the host's EVM fee maximums;
+/// the slot wipes any unconsumed copy when the operation returns or fails.
 pub(crate) async fn with_execution_context<F: Future>(
     owner: Option<tinywallet_bus::wire::QuoteOwner>,
     secret: SecretMaterial,
+    evm_max_fee_wei: BTreeMap<EvmNetwork, String>,
     approval: Option<Web3ApprovalContext>,
     future: F,
 ) -> F::Output {
@@ -273,7 +275,10 @@ pub(crate) async fn with_execution_context<F: Future>(
     ACTIVE_WEB3_APPROVAL
         .scope(
             approval,
-            ACTIVE_SECRET.scope(slot, with_quote_owner(owner, future)),
+            ACTIVE_SECRET.scope(
+                slot,
+                ACTIVE_EVM_MAX_FEE_WEI.scope(evm_max_fee_wei, with_quote_owner(owner, future)),
+            ),
         )
         .await
 }
@@ -296,6 +301,42 @@ pub(crate) async fn with_native_approval<F: Future>(
     future: F,
 ) -> F::Output {
     ACTIVE_NATIVE_APPROVAL.scope(Some(approval), future).await
+}
+
+/// Refuse an EVM transaction whose total fee (gas limit times gas price) is
+/// above the host's maximum for its network, or whose network has none.
+fn within_evm_fee_maximum(
+    chain_id: u64,
+    gas_limit: u64,
+    gas_price_wei: &str,
+) -> Result<(), String> {
+    let network = EvmNetwork::ALL
+        .into_iter()
+        .find(|network| network.chain_id() == chain_id)
+        .ok_or_else(|| format!("EVM chain id {chain_id} is not a supported network"))?;
+    let maximum = ACTIVE_EVM_MAX_FEE_WEI
+        .try_with(|maximums| maximums.get(&network).cloned())
+        .ok()
+        .flatten()
+        .ok_or_else(|| format!("no EVM fee maximum for {}", network.as_str()))?;
+    let maximum = maximum.parse::<u128>().map_err(|_| {
+        format!(
+            "EVM fee maximum for {} is not a decimal wei amount",
+            network.as_str()
+        )
+    })?;
+    let fee = gas_price_wei
+        .parse::<u128>()
+        .ok()
+        .and_then(|price| price.checked_mul(u128::from(gas_limit)))
+        .ok_or_else(|| format!("EVM gas price '{gas_price_wei}' is not a usable wei amount"))?;
+    if fee > maximum {
+        return Err(format!(
+            "EVM fee of {fee} wei on {} is above the {maximum} wei maximum",
+            network.as_str()
+        ));
+    }
+    Ok(())
 }
 
 fn take_secret() -> Result<SecretMaterial, String> {
@@ -650,6 +691,15 @@ impl WalletSigner for ModuleSigner {
         chain: WalletChain,
         transaction: &tinywallet_bus::wire::TransactionSpec,
     ) -> Result<tinywallet_bus::wire::SignedTransaction, String> {
+        if let tinywallet_bus::wire::TransactionSpec::Evm {
+            gas_limit,
+            gas_price_wei,
+            chain_id,
+            ..
+        } = transaction
+        {
+            within_evm_fee_maximum(*chain_id, *gas_limit, gas_price_wei)?;
+        }
         let native_approval = ACTIVE_NATIVE_APPROVAL
             .try_with(Clone::clone)
             .unwrap_or_default();
