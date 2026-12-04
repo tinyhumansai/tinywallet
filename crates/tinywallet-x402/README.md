@@ -86,8 +86,8 @@ migration; it opens only after receiving that host-provisioned storage handle.
 - **Budget for `upto`.** The reservation, the host authorization, the
   pending record and the settled record all use the signed ceiling, since the
   permit stays valid for that amount whatever the payee reports. A receipt
-  settles the payment (`settled_amount`) when its `amount` is absent or at most
-  the ceiling. `PaymentRecord.scheme` (and the stored row's `scheme`) records
+  settles the payment (`settled_amount`) when it succeeded on the payment's
+  network and its `amount` is absent or a readable value at most the ceiling. `PaymentRecord.scheme` (and the stored row's `scheme`) records
   which rule applies; absent means `exact`, whose receipt must name the signed
   amount or none.
 - **Network pin.** `handle_402_and_pay_on_network` takes a CAIP-2 chain id
