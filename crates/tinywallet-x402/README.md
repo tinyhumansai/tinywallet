@@ -84,8 +84,9 @@ migration; it opens only after receiving that host-provisioned storage handle.
   `Permit` for Permit2 is signed for exactly `permitted.amount` (the proxy
   requires that) and merged into `extensions`, as the reference client does.
 - **Budget for `upto`.** The reservation, the host authorization, the
-  pending record and the settled record all use the signed ceiling, since the
-  permit stays valid for that amount whatever the payee reports. A receipt
+  pending record and the settled record all use the signed ceiling. Permit2
+  consumes the permit's nonce on the first settlement, whatever amount it
+  transfers, so the payee cannot settle more than the ceiling in total. A receipt
   settles the payment (`settled_amount`) when it succeeded on the payment's
   network and its `amount` is absent or a readable value at most the ceiling. `PaymentRecord.scheme` (and the stored row's `scheme`) records
   which rule applies; absent means `exact`, whose receipt must name the signed
