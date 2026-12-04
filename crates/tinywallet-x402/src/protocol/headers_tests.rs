@@ -1,4 +1,4 @@
-//! Tests for reading the amount a settlement receipt actually charged.
+//! Tests for reading which amount a settlement receipt settles.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -19,15 +19,14 @@ fn receipt(success: bool, network: &str, amount: Option<&str>) -> SettlementResp
 const BASE: &str = "eip155:8453";
 
 #[test]
-fn an_upto_receipt_settles_for_the_amount_it_reports() {
+fn an_upto_receipt_settles_at_the_signed_ceiling() {
     let cases = [
-        (Some("1200"), Some(1200)),
-        (Some("0"), Some(0)),
+        (Some("1200"), Some(3600)),
+        (Some("0"), Some(3600)),
         (Some("3600"), Some(3600)),
         (Some("3601"), None),
         (Some("-1"), None),
         (Some("lots"), None),
-        // `amount` is required for upto; without it, count the signed ceiling.
         (None, Some(3600)),
     ];
     for (reported, settled) in cases {

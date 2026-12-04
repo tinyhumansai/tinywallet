@@ -83,12 +83,13 @@ migration; it opens only after receiving that host-provisioned storage handle.
   `eth_call` through the `Transport`) does not cover the amount, an EIP-2612
   `Permit` for Permit2 is signed for exactly `permitted.amount` (the proxy
   requires that) and merged into `extensions`, as the reference client does.
-- **Budget for `upto`.** The reservation, the host authorization and the
-  pending record use the signed ceiling. The receipt's `amount` (`settled_amount`)
-  is what a settled record keeps, from zero up to the ceiling; the rest of the
-  hold is released. `PaymentRecord.scheme` (and the stored row's `scheme`)
-  records which rule applies; absent means `exact`, whose receipt must name the
-  signed amount or none.
+- **Budget for `upto`.** The reservation, the host authorization, the
+  pending record and the settled record all use the signed ceiling, since the
+  permit stays valid for that amount whatever the payee reports. A receipt
+  settles the payment (`settled_amount`) when its `amount` is absent or at most
+  the ceiling. `PaymentRecord.scheme` (and the stored row's `scheme`) records
+  which rule applies; absent means `exact`, whose receipt must name the signed
+  amount or none.
 - **Network pin.** `handle_402_and_pay_on_network` takes a CAIP-2 chain id
   (`eip155:8453`) or namespace (`eip155`, `solana`) and considers only those
   options (`NoPaymentOptionOnNetwork` otherwise).

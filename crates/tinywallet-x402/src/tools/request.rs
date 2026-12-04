@@ -328,8 +328,6 @@ impl X402RequestTool {
         // Record the pending payment. Every later state is a new line with the
         // same id.
         let record_id = uuid::Uuid::new_v4().to_string();
-        // An `upto` payment holds its signed ceiling while pending and is
-        // recorded at what the receipt says was charged once it settles.
         let record = |status: PaymentStatus, tx_signature: Option<String>, amount_atomic: u64| {
             PaymentRecord {
                 id: record_id.clone(),
@@ -425,8 +423,8 @@ impl X402RequestTool {
     }
 }
 
-/// The receipt on `response` and the amount it says the payment signed for
-/// `signed_atomic` under `scheme` was charged, when it settles that payment
+/// The receipt on `response` and the amount the payment signed for
+/// `signed_atomic` under `scheme` is counted at, when it settles that payment
 /// (see [`settled_amount`]).
 fn settlement_receipt(
     response: &reqwest::Response,
