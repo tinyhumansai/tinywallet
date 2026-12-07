@@ -73,13 +73,19 @@ async fn native_solana_signing_decodes_to_the_approved_transfer() {
         derivation_path: derivation_path.to_string(),
         chain: tinywallet_bus::Chain::Solana,
     };
-    let signed_transaction = with_execution_context(None, secret, None, async {
-        with_native_approval(
-            approval,
-            signer.sign_transaction(WalletChain::Solana, &transaction),
-        )
-        .await
-    })
+    let signed_transaction = with_execution_context(
+        None,
+        secret,
+        std::collections::BTreeMap::new(),
+        None,
+        async {
+            with_native_approval(
+                approval,
+                signer.sign_transaction(WalletChain::Solana, &transaction),
+            )
+            .await
+        },
+    )
     .await
     .unwrap();
 

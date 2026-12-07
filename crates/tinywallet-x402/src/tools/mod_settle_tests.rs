@@ -62,14 +62,12 @@ fn upto_receipt(amount: &str, transaction: &str) -> String {
 }
 
 #[tokio::test]
-async fn an_upto_payment_is_recorded_at_the_amount_actually_charged() {
+async fn an_upto_payment_is_recorded_at_its_signed_ceiling() {
     let _guard = ledger::TEST_LOCK.lock().await;
     let twitr: crate::wire::PaymentRequired =
         serde_json::from_str(include_str!("../wire/fixtures/twitr-upto-challenge.json")).unwrap();
-    for (charged, transaction, display) in [
-        ("1200", "0xsettled", "0.001200 USDC"),
-        ("0", "", "0.000000 USDC"),
-    ] {
+    let display = "0.003600 USDC";
+    for (charged, transaction) in [("1200", "0xsettled"), ("0", "")] {
         let _dir = init_ledger();
         let server = TestServer::start(ServerConfig {
             receipt: Some(upto_receipt(charged, transaction)),
@@ -90,7 +88,7 @@ async fn an_upto_payment_is_recorded_at_the_amount_actually_charged() {
         assert_eq!(pending.scheme.as_deref(), Some("upto"));
         let settled = records.last().unwrap();
         assert_eq!(settled.status, PaymentStatus::Settled);
-        assert_eq!(settled.amount_atomic, charged.parse::<u64>().unwrap());
+        assert_eq!(settled.amount_atomic, 3600, "reported {charged}");
         assert_eq!(settled.amount_display, display);
         assert_eq!(settled.scheme.as_deref(), Some("upto"));
         assert_eq!(
@@ -100,7 +98,7 @@ async fn an_upto_payment_is_recorded_at_the_amount_actually_charged() {
         assert_eq!(
             ledger::with_ledger(ledger::PaymentLedger::outstanding_atomic).unwrap(),
             0,
-            "nothing of the ceiling stays held"
+            "nothing stays held once settled"
         );
         ledger::reset_global();
     }

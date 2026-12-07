@@ -31,6 +31,9 @@ The nine query/transfer/transaction operations each take one typed request.
 Every operation validates the handle. Transfer preparation carries the
 conversation owner, if any. Execution requires `confirmed: true`, validates
 the owner before requesting approval, and signs only after host authorization.
+An EVM transaction whose gas limit times gas price exceeds the request's
+`evm_max_fee_wei` entry for its network, or whose network has no entry, is
+refused before approval (contract 1.17).
 Quote consumption remains atomic; a failed signing or broadcast restores the
 quote with a refreshed expiry. Closing or replacing a service waits
 for in-flight calls, invalidates the prior handle, and drops its quote store.

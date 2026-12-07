@@ -208,7 +208,7 @@ pub struct X402PaymentResult {
     /// The CAIP-2 network the payment is on.
     pub network: String,
     /// The x402 scheme signed under. For `upto`, [`amount_atomic`](Self::amount_atomic)
-    /// is the ceiling; the receipt reports what was charged (see
+    /// is the ceiling, and a settled payment is counted at it (see
     /// [`settled_amount`](super::settled_amount)).
     pub scheme: String,
     /// The URL the payment is for.

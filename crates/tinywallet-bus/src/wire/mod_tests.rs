@@ -433,3 +433,34 @@ fn an_x402_authorization_names_its_scheme_and_older_hosts_still_parse_it() {
             .is_none()
     );
 }
+
+#[test]
+fn an_execute_request_carries_evm_fee_maximums_keyed_by_network() {
+    let encoded = json!({
+        "service": {"handle": "fixture"},
+        "quote_id": "q",
+        "confirmed": true,
+        "secret": {
+            "mnemonic": "secret phrase",
+            "derivation_path": "m/44'/60'/0'/0/0",
+            "chain": "evm"
+        },
+        "evm_max_fee_wei": {"base_mainnet": "21000"}
+    });
+    let request: super::NativeWalletExecuteRequest =
+        serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(
+        request.evm_max_fee_wei.get(&super::EvmNetwork::BaseMainnet),
+        Some(&"21000".to_string())
+    );
+    assert_eq!(serde_json::to_value(&request).unwrap(), encoded);
+    let web3: super::Web3ExecuteRequest = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&web3).unwrap(), encoded);
+
+    let mut without = encoded;
+    without.as_object_mut().unwrap().remove("evm_max_fee_wei");
+    let request: super::NativeWalletExecuteRequest =
+        serde_json::from_value(without.clone()).unwrap();
+    assert!(request.evm_max_fee_wei.is_empty());
+    assert_eq!(serde_json::to_value(&request).unwrap(), without);
+}

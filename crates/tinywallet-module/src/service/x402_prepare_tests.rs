@@ -252,3 +252,66 @@ async fn an_upto_challenge_is_authorized_and_held_at_its_ceiling() {
     assert_eq!(calls.iter().filter(|m| *m == "eth_call").count(), 2);
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn zero_charge_upto_receipts_still_count_toward_the_daily_budget() {
+    let _ledger_guard = LEDGER_TEST_LOCK.lock().await;
+    let fixture = Fixture::start().await;
+    let wallet = &fixture.wallet;
+    wallet
+        .x402_update_budget(tinywallet_bus::wire::X402UpdateBudgetRequest {
+            service: fixture.handle.clone(),
+            per_request_max_atomic: None,
+            daily_max_atomic: Some(7200),
+            monthly_max_atomic: None,
+        })
+        .await
+        .unwrap();
+    let zero_charge = BASE64.encode(
+        serde_json::to_vec(&serde_json::json!({
+            "success": true,
+            "transaction": "0xsettled",
+            "network": "eip155:8453",
+            "amount": "0"
+        }))
+        .unwrap(),
+    );
+
+    for _ in 0..2 {
+        let prepared = wallet
+            .x402_prepare_payment(fixture.prepare(upto_challenge(), Some("eip155:8453")))
+            .await
+            .unwrap();
+        wallet
+            .x402_record_payment(tinywallet_bus::wire::X402RecordPaymentRequest {
+                service: fixture.handle.clone(),
+                payment_id: prepared.payment_id,
+                response_status: 200,
+                settlement_response: Some(zero_charge.clone()),
+            })
+            .await
+            .unwrap();
+    }
+
+    let summary = wallet
+        .x402_spending_summary(tinywallet_bus::wire::X402SummaryRequest {
+            service: fixture.handle.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(summary.daily_total_atomic, 7200);
+    assert_eq!(summary.reserved_atomic, 0);
+    let authorizations = fixture.authorizations.load(Ordering::SeqCst);
+    assert!(
+        wallet
+            .x402_prepare_payment(fixture.prepare(upto_challenge(), Some("eip155:8453")))
+            .await
+            .is_err(),
+        "the signed ceilings used the whole daily budget"
+    );
+    assert_eq!(
+        fixture.authorizations.load(Ordering::SeqCst),
+        authorizations
+    );
+    fixture.close().await;
+}

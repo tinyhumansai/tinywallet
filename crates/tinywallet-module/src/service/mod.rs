@@ -269,15 +269,22 @@ impl Wallet {
             },
         );
         let quote_id = request.quote_id;
-        let result = web3::with_execution_context(request.owner, secret, Some(approval), async {
-            web3.service
-                .execute_quote(tinywallet_web3::crypto::service::ExecuteQuoteParams {
-                    quote_id,
-                    confirmed: request.confirmed,
-                })
-                .await
-                .map_err(web3_operation_failed)
-        })
+        let evm_max_fee_wei = request.evm_max_fee_wei;
+        let result = web3::with_execution_context(
+            request.owner,
+            secret,
+            evm_max_fee_wei,
+            Some(approval),
+            async {
+                web3.service
+                    .execute_quote(tinywallet_web3::crypto::service::ExecuteQuoteParams {
+                        quote_id,
+                        confirmed: request.confirmed,
+                    })
+                    .await
+                    .map_err(web3_operation_failed)
+            },
+        )
         .await;
         wipe(&mut request.secret);
         result
@@ -549,23 +556,30 @@ impl Wallet {
         let quote_id = request.quote_id;
         let confirmed = request.confirmed;
         let owner = request.owner;
+        let evm_max_fee_wei = request.evm_max_fee_wei;
         let approval = web3::NativeApprovalContext {
             callbacks: active.callbacks.clone(),
             quote,
         };
-        let result = Box::pin(web3::with_execution_context(owner, secret, None, async {
-            web3::with_native_approval(approval, async {
-                active
-                    .engine
-                    .execute_prepared(tinywallet_bus::wire::ExecutePreparedParams {
-                        quote_id,
-                        confirmed,
-                    })
-                    .await
-                    .map_err(native_wallet_operation_failed)
-            })
-            .await
-        }))
+        let result = Box::pin(web3::with_execution_context(
+            owner,
+            secret,
+            evm_max_fee_wei,
+            None,
+            async {
+                web3::with_native_approval(approval, async {
+                    active
+                        .engine
+                        .execute_prepared(tinywallet_bus::wire::ExecutePreparedParams {
+                            quote_id,
+                            confirmed,
+                        })
+                        .await
+                        .map_err(native_wallet_operation_failed)
+                })
+                .await
+            },
+        ))
         .await;
         wipe(&mut request.secret);
         result
